@@ -39,8 +39,10 @@ import java.io.FileNotFoundException
  * - content://AUTHORITY/dictionaries/<lang>     -> cursor with a single row for <lang>
  * - content://AUTHORITY/files/dictionaries/<lang>.json -> the file itself (openFile)
  *
- * Rows contain the columns _id, lang, name, uri, size and downloaded. Asking for a
- * dictionary that is not downloaded yet automatically enqueues its download.
+ * Rows contain the columns _id, lang, name, uri, size and downloaded. Asking for a single
+ * dictionary that is not downloaded yet automatically enqueues its download (that is how the
+ * keyboard app gets the language it needs); the full-list query is passive and only reports
+ * the downloaded flag, so listing the languages never mass-downloads all of them.
  */
 class DictionaryProvider : ContentProvider() {
     private val uriMatcher = UriMatcher(UriMatcher.NO_MATCH).apply {
@@ -65,24 +67,24 @@ class DictionaryProvider : ContentProvider() {
         )
         when (uriMatcher.match(uri)) {
             CODE_DICTIONARIES -> AVAILABLE_DICTIONARIES.forEachIndexed { index, lang ->
-                cursor.addRow(dictionaryRow(context, index, lang))
+                cursor.addRow(dictionaryRow(context, index, lang, autoDownload = false))
             }
 
             CODE_DICTIONARY -> {
                 val lang = uri.lastPathSegment.orEmpty()
                 if (DictionaryDownloader.isValidLang(lang)) {
-                    cursor.addRow(dictionaryRow(context, 0, lang))
+                    cursor.addRow(dictionaryRow(context, 0, lang, autoDownload = true))
                 }
             }
         }
         return cursor
     }
 
-    private fun dictionaryRow(context: Context, id: Int, lang: String): Array<Any?> {
+    private fun dictionaryRow(context: Context, id: Int, lang: String, autoDownload: Boolean): Array<Any?> {
         val file = DictionaryDownloader.dictionaryFile(context, lang)
         val downloaded = DictionaryDownloader.isDownloaded(context, lang)
-        if (!downloaded) {
-            // make sure asking for a dictionary also starts its download
+        if (!downloaded && autoDownload) {
+            // asking for a single dictionary also starts its download
             DictionaryDownloader.enqueueDownload(context, lang)
         }
         return arrayOf(

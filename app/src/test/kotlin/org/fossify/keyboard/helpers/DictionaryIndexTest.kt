@@ -107,4 +107,67 @@ class DictionaryIndexTest {
         assertEquals(emptyList<String>(), DictionaryIndex.EMPTY.findSuggestions("the"))
         assertEquals(emptyList<String>(), DictionaryIndex.EMPTY.nextWordSuggestions())
     }
+
+    // accented fixture (wordfreq-style, most frequent first): the accented spellings are the
+    // only forms stored, as in the fastText-sourced fr_FR.json ("ça", "très", "élève", "œuvre")
+    private val accentedJson = """
+        [["ça",-1.0],["très",-1.1],["élève",-1.2],["car",-1.3],["cadeau",-1.4],["œuvre",-1.5]]
+    """.trimIndent()
+
+    private val accentedIndex = DictionaryIndex.fromJson(accentedJson)
+
+    @Test
+    fun `accents are ignored when matching but kept in the displayed suggestion`() {
+        // "ca" folds to the same key as "ça": the accented form is proposed first (most frequent)
+        assertEquals(listOf("ça", "car", "cadeau"), accentedIndex.findSuggestions("ca"))
+        assertEquals(listOf("très"), accentedIndex.findSuggestions("tres"))
+        assertEquals(listOf("élève"), accentedIndex.findSuggestions("eleve"))
+        // prefix completion also goes through accents
+        assertEquals(listOf("élève"), accentedIndex.findSuggestions("ele"))
+        // letters that do not decompose under NFD are folded too ("œuvre" -> "oeuvre")
+        assertEquals(listOf("œuvre"), accentedIndex.findSuggestions("oeuvre"))
+    }
+
+    @Test
+    fun `isValidWord stays strict about accents`() {
+        // auto-correct on space must still fire: "ca" is not a valid French word, only "ça" is
+        assertTrue(accentedIndex.isValidWord("ça"))
+        assertTrue(accentedIndex.isValidWord("très"))
+        assertFalse(accentedIndex.isValidWord("ca"))
+        assertFalse(accentedIndex.isValidWord("tres"))
+    }
+
+    // typo fixture: "ces" is a prefix of "cesser" but the same-length correction "cet" must
+    // still be proposed; "bele" -> "belle" is a mid-word typo; "dromage" -> "fromage" is a
+    // typo on the first letter
+    private val typoJson = """
+        [["cesser",-1.0],["ces",-1.1],["cet",-1.2],["car",-1.3],["fromage",-1.4],["belle",-1.5]]
+    """.trimIndent()
+
+    private val typoIndex = DictionaryIndex.fromJson(typoJson)
+
+    @Test
+    fun `same-length correction is proposed even when completions exist`() {
+        // "ces" is a prefix of "cesser", yet the same-length correction "cet" (distance 1)
+        // still appears, closest first: the typed word itself (0), then "cet" (1), then
+        // "car" (2 substitutions, same length) before the longer completion "cesser" (3)
+        assertEquals(listOf("ces", "cet", "car"), typoIndex.findSuggestions("ces"))
+    }
+
+    @Test
+    fun `mid-word typo of same length is corrected`() {
+        assertEquals(listOf("belle"), typoIndex.findSuggestions("bele"))
+    }
+
+    @Test
+    fun `typo on the first letter is still corrected`() {
+        // the first letter differs from every completion: only the edit-distance branch can match
+        assertEquals(listOf("fromage"), typoIndex.findSuggestions("dromage"))
+    }
+
+    @Test
+    fun `short fragments still return completions only, most frequent first`() {
+        // "ce" (2 letters) is a word in progress: no corrections, completions by rank
+        assertEquals(listOf("cesser", "ces", "cet"), typoIndex.findSuggestions("ce"))
+    }
 }
